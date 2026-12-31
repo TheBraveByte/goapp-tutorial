@@ -1,12 +1,18 @@
 package database
 
 import (
-	"github.com/akinbyte/go-app/modules/model"
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"context"
+	"errors"
+
+	"github.com/TheBraveByte/goapp-tutorial/modules/model"
+)
+
+var (
+	ErrUserExists   = errors.New("user already exists")
+	ErrUserNotFound = errors.New("user not found")
 )
 
 type DBRepo interface {
-	InsertUser(user *model.User) (bool, int, error)
-	VerifyUser(email string) (primitive.M, error)
-	UpdateInfo(userID primitive.ObjectID, tk map[string]string) (bool, error)
+	InsertUser(ctx context.Context, user *model.User) error
+	FindUser(ctx context.Context, email string) (*model.User, error)
 }

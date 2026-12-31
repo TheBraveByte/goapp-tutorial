@@ -3,18 +3,16 @@ package model
 import (
 	"time"
 
-	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 type User struct {
-	ID         primitive.ObjectID `json:"_id" bson:"_id"`
-	Name       string             `json:"name" Usage:"required"`
-	Email      string             `json:"email" Usage:"required,alphanumeric"`
-	Age        int                `json:"age"`
-	Password   string             `json:"password" Usage:"required,alphanumeric"`
-	Occupation string             `json:"occupation"`
-	Token      string             `json:"token"`
-	Newtoken   string             `json:"new_token"`
-	CreatedAt  time.Time          `json:"created_at"`
-	UpdatedAt  time.Time          `json:"updated_at"`
+	ID         bson.ObjectID `bson:"_id"`
+	Name       string        `bson:"name"`
+	Email      string        `bson:"email"`
+	Age        int           `bson:"age"`
+	Password   string        `bson:"password"`
+	Occupation string        `bson:"occupation"`
+	CreatedAt  time.Time     `bson:"created_at"`
+	UpdatedAt  time.Time     `bson:"updated_at"`
 }
