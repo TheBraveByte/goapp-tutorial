@@ -1,29 +1,28 @@
 package main
 
 import (
-	"errors"
-	"github.com/gin-contrib/sessions"
-	"github.com/gin-gonic/gin"
-	"github.com/akinbyte/go-app/modules/auth"
 	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/TheBraveByte/goapp-tutorial/modules/auth"
 )
 
-func Authorization() gin.HandlerFunc {
+func Authorization(tokens *auth.Tokens) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
-		cookieData := sessions.Default(ctx)
-		tokenString := cookieData.Get("token").(string)
-		if tokenString == "" {
-			_ = ctx.AbortWithError(http.StatusNoContent, errors.New("no value for token"))
+		token, ok := strings.CutPrefix(ctx.GetHeader("Authorization"), "Bearer ")
+		if !ok {
+			ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"message": "Sign in first"})
 			return
 		}
-
-		parse, err := auth.Parse(tokenString)
+		claims, err := tokens.Parse(token)
 		if err != nil {
-			_ = ctx.AbortWithError(http.StatusUnauthorized, gin.Error{Err: err})
+			ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"message": "The token is invalid or has expired"})
+			return
 		}
-		ctx.Set("pass", tokenString)
-		ctx.Set("id", parse.ID)
-		ctx.Set("email", parse.Email)
+		ctx.Set("id", claims.Subject)
+		ctx.Set("email", claims.Email)
 		ctx.Next()
 	}
 }

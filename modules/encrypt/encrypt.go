@@ -1,38 +1,24 @@
 package encrypt
 
 import (
-	"fmt"
+	"errors"
+
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Hash : Encrypt the user password into a slice of bytes and
-// and return a string of the converted bytes
-func Hash(password string) (string, error) {
-	if password == "" {
-		return "", fmt.Errorf("no input value")
-	} else {
-		fromPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-		if err != nil {
-			return "cannot generate encrypted password", err
-		}
-		hashedString := string(fromPassword)
-		return hashedString, nil
-	}
+// ErrTooLong is returned for a password over bcrypt's limit of 72 bytes.
+var ErrTooLong = bcrypt.ErrPasswordTooLong
 
+func Hash(password string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	return string(hash), err
 }
 
-// Verify : this helps to verify the input password while logging in
-// and the previously hashed password
-func Verify(password, hashedPassword string) (bool, error) {
-	if password == "" || hashedPassword == "" {
+// Verify reports whether the password matches. An error means the hash itself is unusable.
+func Verify(password, hash string) (bool, error) {
+	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
+	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 		return false, nil
 	}
-	err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(password))
-	if err != nil {
-		if err == bcrypt.ErrMismatchedHashAndPassword {
-			return false, fmt.Errorf("invalid string comparision : %v", err)
-		}
-		return false, err
-	}
-	return true, nil
+	return err == nil, err
 }

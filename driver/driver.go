@@ -2,29 +2,24 @@ package driver
 
 import (
 	"context"
-	"github.com/akinbyte/go-app/modules/config"
+	"errors"
+	"fmt"
 	"time"
 
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-var app config.GoAppTools
+const timeout = 10 * time.Second
 
-func Connection(URI string) *mongo.Client {
-
-	ctx, cancelCtx := context.WithTimeout(context.Background(), 100*time.Second)
-	defer cancelCtx()
-
-	client, err := mongo.Connect(ctx, options.Client().ApplyURI(URI))
+// Connection returns a client that has already reached the database.
+func Connection(ctx context.Context, uri string) (*mongo.Client, error) {
+	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetTimeout(timeout))
 	if err != nil {
-		app.ErrorLogger.Panicln(err)
+		return nil, fmt.Errorf("connect to MongoDB: %w", err)
 	}
-
-	err = client.Ping(ctx, nil)
-	if err != nil {
-		app.ErrorLogger.Fatalln(err)
+	if err := client.Ping(ctx, nil); err != nil {
+		return nil, errors.Join(fmt.Errorf("reach MongoDB: %w", err), client.Disconnect(ctx))
 	}
-
-	return client
+	return client, nil
 }

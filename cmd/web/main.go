@@ -2,57 +2,75 @@ package main
 
 import (
 	"context"
-	"encoding/gob"
+	"errors"
 	"log"
-	"os"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
-	"github.com/joho/godotenv"
-	"github.com/akinbyte/go-app/driver"
-	"github.com/akinbyte/go-app/handlers"
-	"github.com/akinbyte/go-app/modules/config"
-	"go.mongodb.org/mongo-driver/bson/primitive"
+
+	"github.com/TheBraveByte/goapp-tutorial/driver"
+	"github.com/TheBraveByte/goapp-tutorial/handlers"
+	"github.com/TheBraveByte/goapp-tutorial/modules/auth"
+	"github.com/TheBraveByte/goapp-tutorial/modules/config"
+	"github.com/TheBraveByte/goapp-tutorial/modules/database/query"
 )
 
-var app config.GoAppTools
-var validate *validator.Validate
-
 func main() {
-	gob.Register(map[string]interface{}{})
-	gob.Register(primitive.NewObjectID())
-	
-	InfoLogger := log.New(os.Stdout, " ", log.LstdFlags|log.Lshortfile)
-	ErrorLogger := log.New(os.Stdout, " ", log.LstdFlags|log.Lshortfile)
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
 
-	validate = validator.New()
-	app.InfoLogger = InfoLogger
-	app.ErrorLogger = ErrorLogger
-	app.Validate = validate
+func run() (err error) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-	err := godotenv.Load()
+	cfg, err := config.Load()
 	if err != nil {
-		app.ErrorLogger.Fatal("No .env file available")
+		return err
 	}
-	uri := os.Getenv("MONGODB_URI")
-	if uri == "" {
-		app.ErrorLogger.Fatalln("mongodb uri string not found : ")
-	}
-	// connecting to the database
-	client := driver.Connection(uri)
-	defer func() {
-		if err = client.Disconnect(context.TODO()); err != nil {
-			app.ErrorLogger.Fatal(err)
-			return
-		}
-	}()
-	appRouter := gin.New()
 
-	goApp := handlers.NewGoApp(&app, client)
-	Routes(appRouter, goApp)
-
-	err = appRouter.Run()
+	client, err := driver.Connection(ctx, cfg.MongoURI)
 	if err != nil {
-		app.ErrorLogger.Fatal(err)
+		return err
 	}
+	defer func() { err = errors.Join(err, client.Disconnect(context.Background())) }()
+
+	db, err := query.NewGoAppDB(ctx, client.Database("go_app"))
+	if err != nil {
+		return err
+	}
+
+	router := gin.New()
+	if err := router.SetTrustedProxies(nil); err != nil {
+		return err
+	}
+	Routes(router, handlers.NewGoApp(db, auth.NewTokens(cfg.Key)))
+
+	return serve(ctx, &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		IdleTimeout:       time.Minute,
+	})
+}
+
+// serve runs until the context ends, then gives open requests 10 seconds to finish.
+func serve(ctx context.Context, server *http.Server) error {
+	failed := make(chan error, 1)
+	go func() { failed <- server.ListenAndServe() }()
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return server.Shutdown(ctx)
 }

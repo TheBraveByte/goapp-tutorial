@@ -2,178 +2,130 @@ package handlers
 
 import (
 	"errors"
-	"fmt"
-	"github.com/gin-contrib/sessions"
-	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
-	"github.com/akinbyte/go-app/modules/auth"
-	"github.com/akinbyte/go-app/modules/config"
-	"github.com/akinbyte/go-app/modules/database"
-	"github.com/akinbyte/go-app/modules/database/query"
-	"github.com/akinbyte/go-app/modules/encrypt"
-	"github.com/akinbyte/go-app/modules/model"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"log"
 	"net/http"
-	"regexp"
+	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/TheBraveByte/goapp-tutorial/modules/auth"
+	"github.com/TheBraveByte/goapp-tutorial/modules/database"
+	"github.com/TheBraveByte/goapp-tutorial/modules/encrypt"
+	"github.com/TheBraveByte/goapp-tutorial/modules/model"
 )
 
 type GoApp struct {
-	App *config.GoAppTools
-	DB  database.DBRepo
+	DB     database.DBRepo
+	Tokens *auth.Tokens
 }
 
-func NewGoApp(app *config.GoAppTools, db *mongo.Client) *GoApp {
-	return &GoApp{
-		App: app,
-		DB:  query.NewGoAppDB(app, db),
-	}
+func NewGoApp(db database.DBRepo, tokens *auth.Tokens) *GoApp {
+	return &GoApp{DB: db, Tokens: tokens}
 }
 
-func (ga *GoApp) Home() gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		ctx.JSON(http.StatusOK, gin.H{"resp": "Welcome to Go App home page"})
-	}
+type signUpRequest struct {
+	Name       string `json:"name" binding:"required"`
+	Email      string `json:"email" binding:"required,email"`
+	Password   string `json:"password" binding:"required,min=8"`
+	Age        int    `json:"age" binding:"gte=0"`
+	Occupation string `json:"occupation"`
 }
 
-func (ga *GoApp) SignUp() gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		var user *model.User
-		if err := ctx.ShouldBindJSON(&user); err != nil {
-			_ = ctx.AbortWithError(http.StatusBadRequest, gin.Error{Err: err})
-		}
-
-		user.CreatedAt, _ = time.Parse(time.RFC3339, time.Now().Format(time.RFC3339))
-		user.UpdatedAt, _ = time.Parse(time.RFC3339, time.Now().Format(time.RFC3339))
-
-		user.Password, _ = encrypt.Hash(user.Password)
-
-		if err := ga.App.Validate.Struct(&user); err != nil {
-			if _, ok := err.(*validator.InvalidValidationError); !ok {
-				_ = ctx.AbortWithError(http.StatusBadRequest, gin.Error{Err: err})
-				ga.App.InfoLogger.Println(err)
-				return
-			}
-		}
-
-		ok, status, err := ga.DB.InsertUser(user)
-		if err != nil {
-			_ = ctx.AbortWithError(http.StatusInternalServerError, errors.New("error while adding new user"))
-			ctx.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
-			return
-		}
-		if !ok {
-			_ = ctx.AbortWithError(http.StatusInternalServerError, err)
-			return
-		}
-
-		switch status {
-		case 1:
-			ctx.JSON(http.StatusOK, gin.H{
-				"message": "Registered Successfully",
-			})
-			return
-
-		case 2:
-			ctx.JSON(http.StatusFound, gin.H{
-				"message": "Existing Account, Go to the Login page",
-			})
-			return
-
-		}
-	}
+type signInRequest struct {
+	Email    string `json:"email" binding:"required,email"`
+	Password string `json:"password" binding:"required"`
 }
 
-func (ga *GoApp) SignIn() gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		var user *model.User
-		if err := ctx.ShouldBindJSON(&user); err != nil {
-			_ = ctx.AbortWithError(http.StatusBadRequest, gin.Error{Err: err})
-		}
-
-		regMail := regexp.MustCompile("^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$")
-		ok := regMail.MatchString(user.Email)
-
-		if ok {
-
-			res, checkErr := ga.DB.VerifyUser(user.Email)
-
-			if checkErr != nil {
-				_ = ctx.AbortWithError(http.StatusUnauthorized, fmt.Errorf("unregistered user %v", checkErr))
-				ctx.JSON(http.StatusUnauthorized, gin.H{"message": "unregistered user"})
-				return
-			}
-
-			id := (res["_id"]).(primitive.ObjectID)
-			password := (res["password"]).(string)
-
-			verified, err := encrypt.Verify(user.Password, password)
-			if err != nil {
-				_ = ctx.AbortWithError(http.StatusUnauthorized, errors.New("cannot verify user details"))
-				ctx.JSON(http.StatusUnauthorized, gin.H{"message": "Incorrect login details"})
-				return
-			}
-			switch {
-			case verified:
-				cookieData := sessions.Default(ctx)
-
-				userInfo := map[string]interface{}{
-					"ID":       id,
-					"email":    user.Email,
-					"password": user.Password,
-				}
-				cookieData.Set("data", userInfo)
-
-				if err := cookieData.Save(); err != nil {
-					log.Println("error from the session storage")
-					_ = ctx.AbortWithError(http.StatusNotFound, gin.Error{Err: err})
-					return
-				}
-				// generate the jwt token
-				t1, t2, err := auth.Generate(user.Email, id)
-				if err != nil {
-					_ = ctx.AbortWithError(http.StatusInternalServerError, fmt.Errorf("token no generated : %v ", err))
-				}
-
-				cookieData.Set("token", t1)
-
-				if err := cookieData.Save(); err != nil {
-					log.Println("error from the session storage")
-					_ = ctx.AbortWithError(http.StatusNotFound, gin.Error{Err: err})
-					return
-				}
-
-				// var tk map[string]string
-				tk := map[string]string{"t1": t1, "t2": t2}
-
-				// update the database adding the token to user database
-
-				_, updateErr := ga.DB.UpdateInfo(id, tk)
-				if updateErr != nil {
-					_ = ctx.AbortWithError(http.StatusBadRequest, fmt.Errorf("unregistered user %v", updateErr))
-					ctx.JSON(http.StatusBadRequest, gin.H{"message": "Incorrect login details"})
-					return
-				}
-
-				ctx.JSON(http.StatusOK, gin.H{
-					"message":       "Successfully Logged in",
-					"email":         user.Email,
-					"id":            id,
-					"session_token": t1,
-				})
-			case !verified:
-				ctx.JSON(http.StatusUnauthorized, gin.H{"message": "Incorrect login details"})
-				return
-			}
-
-		}
-	}
+func (ga *GoApp) Home(ctx *gin.Context) {
+	ctx.JSON(http.StatusOK, gin.H{"message": "Welcome to Go App"})
 }
 
-func (ga *GoApp) DashBoard() gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		ctx.JSON(http.StatusOK, gin.H{"resp": "Welcome to Go App Dashboard"})
+func (ga *GoApp) SignUp(ctx *gin.Context) {
+	var req signUpRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		reply(ctx, http.StatusBadRequest, "A name, a valid email and a password of at least 8 characters are required")
+		return
 	}
+
+	hash, err := encrypt.Hash(req.Password)
+	if errors.Is(err, encrypt.ErrTooLong) {
+		reply(ctx, http.StatusBadRequest, "The password can have at most 72 bytes")
+		return
+	}
+	if err != nil {
+		fail(ctx, err)
+		return
+	}
+
+	now := time.Now().UTC()
+	user := &model.User{
+		ID:         bson.NewObjectID(),
+		Name:       req.Name,
+		Email:      strings.ToLower(req.Email),
+		Age:        req.Age,
+		Password:   hash,
+		Occupation: req.Occupation,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	err = ga.DB.InsertUser(ctx.Request.Context(), user)
+	if errors.Is(err, database.ErrUserExists) {
+		reply(ctx, http.StatusConflict, "This email already has an account")
+		return
+	}
+	if err != nil {
+		fail(ctx, err)
+		return
+	}
+	ctx.JSON(http.StatusCreated, gin.H{"message": "Registered", "id": user.ID.Hex()})
+}
+
+func (ga *GoApp) SignIn(ctx *gin.Context) {
+	var req signInRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		reply(ctx, http.StatusBadRequest, "A valid email and a password are required")
+		return
+	}
+
+	user, err := ga.DB.FindUser(ctx.Request.Context(), strings.ToLower(req.Email))
+	if errors.Is(err, database.ErrUserNotFound) {
+		reply(ctx, http.StatusUnauthorized, "Wrong email or password")
+		return
+	}
+	if err != nil {
+		fail(ctx, err)
+		return
+	}
+
+	ok, err := encrypt.Verify(req.Password, user.Password)
+	if err != nil {
+		fail(ctx, err)
+		return
+	}
+	if !ok {
+		reply(ctx, http.StatusUnauthorized, "Wrong email or password")
+		return
+	}
+
+	token, err := ga.Tokens.Generate(user.ID.Hex(), user.Email)
+	if err != nil {
+		fail(ctx, err)
+		return
+	}
+	ctx.JSON(http.StatusOK, gin.H{"message": "Signed in", "token": token})
+}
+
+func (ga *GoApp) DashBoard(ctx *gin.Context) {
+	ctx.JSON(http.StatusOK, gin.H{"message": "Welcome to your dashboard", "email": ctx.GetString("email")})
+}
+
+func reply(ctx *gin.Context, status int, message string) {
+	ctx.JSON(status, gin.H{"message": message})
+}
+
+// fail keeps the cause in the log and out of the response.
+func fail(ctx *gin.Context, err error) {
+	_ = ctx.Error(err)
+	reply(ctx, http.StatusInternalServerError, "Something went wrong")
 }

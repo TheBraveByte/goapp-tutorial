@@ -1,68 +1,52 @@
 package auth
 
 import (
-	"github.com/golang-jwt/jwt/v4"
-	"github.com/akinbyte/go-app/modules/config"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"net/http"
-	"os"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
-var app config.GoAppTools
+const (
+	issuer   = "goapp"
+	lifetime = 24 * time.Hour
+)
 
 type GoAppClaims struct {
 	jwt.RegisteredClaims
-	Email string
-	ID    primitive.ObjectID
+	Email string `json:"email"`
 }
 
-var secretKey = os.Getenv("GOAPP_KEY")
+type Tokens struct {
+	key []byte
+}
 
-func Generate(email string, id primitive.ObjectID) (string, string, error) {
-	goappClaims := GoAppClaims{
+func NewTokens(key []byte) *Tokens {
+	return &Tokens{key: key}
+}
+
+func (t *Tokens) Generate(userID, email string) (string, error) {
+	now := time.Now()
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, GoAppClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:   "goAppUser",
-			IssuedAt: jwt.NewNumericDate(time.Now()),
-			ExpiresAt: &jwt.NumericDate{
-				Time: time.Now().Add(24 * time.Hour),
-			},
+			Issuer:    issuer,
+			Subject:   userID,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(lifetime)),
 		},
 		Email: email,
-		ID:    id,
-	}
-
-	newGoAppClaims := &jwt.RegisteredClaims{
-		Issuer:   "goAppUser",
-		IssuedAt: jwt.NewNumericDate(time.Now()),
-		ExpiresAt: &jwt.NumericDate{
-			Time: time.Now().Add(48 * time.Hour),
-		},
-	}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, goappClaims).SignedString([]byte(secretKey))
-	if err != nil {
-		return "", "", err
-	}
-	newToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, newGoAppClaims).SignedString([]byte(secretKey))
-	if err != nil {
-		return "", "", err
-	}
-	return token, newToken, nil
+	}).SignedString(t.key)
 }
 
-func Parse(tokenString string) (*GoAppClaims, error) {
-	token, err := jwt.ParseWithClaims(tokenString, &GoAppClaims{}, func(t *jwt.Token) (interface{}, error) {
-		return []byte(secretKey), nil
-	})
+func (t *Tokens) Parse(token string) (*GoAppClaims, error) {
+	claims := &GoAppClaims{}
+	_, err := jwt.ParseWithClaims(token, claims,
+		func(*jwt.Token) (any, error) { return t.key, nil },
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithIssuer(issuer),
+		jwt.WithExpirationRequired(),
+	)
 	if err != nil {
-		app.ErrorLogger.Fatalf("error while parsing token with it claims %v", err)
-	}
-	claims, ok := token.Claims.(*GoAppClaims)
-	if !ok {
-		app.ErrorLogger.Fatalf("error %v controller not authorized access", http.StatusUnauthorized)
-	}
-	if err := claims.Valid(); err != nil {
-		app.ErrorLogger.Fatalf("error %v %s", http.StatusUnauthorized, err)
+		return nil, err
 	}
 	return claims, nil
 }

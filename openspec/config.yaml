@@ -1,0 +1,5 @@
+schema: spec-driven
+
+context: |
+  This repository goes with a 2023 article. Its folders and the names the article shows, such as driver.Connection,
+  GoAppDB and encrypt.Hash, stay where a reader looks for them.
